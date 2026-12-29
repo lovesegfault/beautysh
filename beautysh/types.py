@@ -1,6 +1,6 @@
 """Type definitions for beautysh."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, NamedTuple, Optional
 
 #: The only variable style currently supported. Promote to an Enum (mirroring
@@ -42,6 +42,7 @@ class FormatterState:
         in_here_doc: Whether we're currently inside a here-document
         multiline_string_quote_char: The quote char for the current multiline
             string, or None if we're not inside one
+        multiline_context: Expected delimiters for quotes and nested substitutions
         here_string: The termination string for current here-doc
         heredoc_quoted: Whether current heredoc has quoted terminator (no expansion)
         formatter_enabled: Whether formatter is enabled (@formatter:off/on)
@@ -57,6 +58,7 @@ class FormatterState:
     open_brackets: int = 0
     in_here_doc: bool = False
     multiline_string_quote_char: Optional[QuoteChar] = None
+    multiline_context: list[str] = field(default_factory=list)
     here_string: str = ""
     heredoc_quoted: bool = False
     formatter_enabled: bool = True

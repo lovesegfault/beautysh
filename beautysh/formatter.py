@@ -122,6 +122,19 @@ class BashFormatter:
         if not stripped_record:
             return stripped_record
 
+        # Preserve the physical lines of a quoted string. Only shell syntax
+        # outside the quotes participates in indentation and case tracking.
+        if state.multiline_string_quote_char is not None:
+            end = self._multiline_end(record, state)
+            if end is not None:
+                suffix = record[end + 1 :]
+                fragment = self._multiline_prefix(parser.get_test_record(suffix), state)
+                # A quoted word precedes the suffix, so a bare argument
+                # like "then" is not at command position.
+                if state.formatter_enabled and fragment.strip():
+                    self._format_line(suffix, "x" + fragment, state, line_num)
+            return record
+
         # Ensure space before ;; in case statements
         if state.case_level:
             stripped_record = ensure_space_before_double_semicolon(stripped_record)
@@ -192,15 +205,11 @@ class BashFormatter:
                 f"quoted={state.heredoc_quoted}, line={line_num}"
             )
 
-        # Handle multiline strings (without backslash continuation)
-        # NOTE: This check comes AFTER heredoc checks so heredoc content
-        # with quotes/apostrophes is handled correctly (issue #265)
+        prefix = self._multiline_prefix(test_record, state)
         if state.multiline_string_quote_char is not None:
-            return self._handle_multiline_string_content(record, stripped_record, state)
-
-        # Check if a new multiline string starts
-        if self._check_multiline_string_start(test_record, state):
-            return self._indent_line(state.tab, stripped_record)
+            if not state.formatter_enabled:
+                return record
+            return self._format_line(stripped_record, prefix, state, line_num)
 
         # Handle @formatter:off/on directives
         if not state.formatter_enabled:
@@ -236,46 +245,39 @@ class BashFormatter:
 
         return formatted
 
-    def _handle_multiline_string_content(
-        self, record: str, stripped_record: str, state: FormatterState
-    ) -> str:
-        """Handle content inside a multiline string.
+    @staticmethod
+    def _multiline_end(line: str, state: FormatterState) -> Optional[int]:
+        """Find the outer closing quote, skipping nested command substitutions."""
+        stack = state.multiline_context
+        escaped = False
+        for index, char in enumerate(line):
+            if escaped:
+                escaped = False
+            elif char == stack[-1]:
+                stack.pop()
+                if not stack:
+                    state.multiline_string_quote_char = None
+                    return index
+            elif stack[-1] == "'":
+                continue
+            elif char == "\\":
+                escaped = True
+            elif char == "(" and (stack[-1] == ")" or line.startswith("$(", index - 1)):
+                stack.append(")")
+            elif stack[-1] == ")" and char in ("'", '"'):
+                stack.append(char)
+        return None
 
-        Args:
-            record: Original line
-            stripped_record: Stripped line
-            state: Current formatter state
-
-        Returns:
-            Line to output (preserved without indentation)
-        """
-        # Check if this line closes the string
-        quote = state.multiline_string_quote_char
-        if quote is not None and quote in stripped_record:
-            quote_count = stripped_record.count(quote)
-            if quote_count % 2 == 1:  # Odd number = closing quote
-                state.multiline_string_quote_char = None
-                logger.debug("Multiline string closed")
-
-        # Pass through unchanged to preserve string content
-        return record
-
-    def _check_multiline_string_start(self, test_record: str, state: FormatterState) -> bool:
-        """Check if a multiline string starts on this line.
-
-        Args:
-            test_record: Simplified test record
-            state: Current formatter state
-
-        Returns:
-            True if multiline string starts
-        """
-        unclosed = parser.detect_unclosed_quote(test_record)
-        if unclosed is not None:
-            state.multiline_string_quote_char = unclosed
-            logger.debug(f"Multiline string started with quote: {unclosed}")
-            return True
-        return False
+    def _multiline_prefix(self, test_record: str, state: FormatterState) -> str:
+        """Start tracking an unclosed string and return only the shell prefix."""
+        quote = parser.detect_unclosed_quote(test_record)
+        if quote is None:
+            return test_record
+        prefix, _, content = test_record.partition(quote)
+        state.multiline_string_quote_char = quote
+        state.multiline_context.append(quote)
+        self._multiline_end(content, state)
+        return prefix
 
     def _update_continuation_state(self, stripped_record: str, state: FormatterState) -> None:
         """Update state for line continuation tracking.
