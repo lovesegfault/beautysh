@@ -196,11 +196,17 @@ class BashFormatter:
         # NOTE: This check comes AFTER heredoc checks so heredoc content
         # with quotes/apostrophes is handled correctly (issue #265)
         if state.multiline_string_quote_char is not None:
-            return self._handle_multiline_string_content(record, stripped_record, state, line_num)
+            return self._handle_multiline_string_content(record, stripped_record, state)
 
         # Check if a new multiline string starts
         if self._check_multiline_string_start(test_record, state):
-            return self._indent_line(state.tab, stripped_record)
+            if not state.formatter_enabled:
+                return record
+            formatted = self._indent_line(state.tab, stripped_record)
+            quote = state.multiline_string_quote_char
+            if quote is not None:
+                self._count_multiline_keywords(test_record.partition(quote)[0], state)
+            return formatted
 
         # Handle @formatter:off/on directives
         if not state.formatter_enabled:
@@ -237,7 +243,7 @@ class BashFormatter:
         return formatted
 
     def _handle_multiline_string_content(
-        self, record: str, stripped_record: str, state: FormatterState, line_num: int
+        self, record: str, stripped_record: str, state: FormatterState
     ) -> str:
         """Handle content inside a multiline string.
 
@@ -245,26 +251,32 @@ class BashFormatter:
             record: Original line
             stripped_record: Stripped line
             state: Current formatter state
-            line_num: Current line number
 
         Returns:
             Line to output (preserved without indentation)
         """
-        # Check if this line closes the string
         quote = state.multiline_string_quote_char
-        if quote is not None and quote in stripped_record:
-            quote_count = stripped_record.count(quote)
-            if quote_count % 2 == 1:  # Odd number = closing quote
+        escaped = False
+        for index, char in enumerate(stripped_record):
+            if escaped:
+                escaped = False
+            elif quote == '"' and char == "\\":
+                escaped = True
+            elif char == quote:
                 state.multiline_string_quote_char = None
                 logger.debug("Multiline string closed")
-                # Keep the string content verbatim, but account for shell syntax
-                # after the closing quote, e.g. the '; then' in ')"; then'.
-                suffix = stripped_record.rsplit(quote, 1)[1]
-                if suffix.lstrip().startswith(";"):
-                    self._format_line(suffix, parser.get_test_record(suffix), state, line_num)
+                suffix = stripped_record[index + 1 :]
+                if state.formatter_enabled and suffix.lstrip().startswith(";"):
+                    self._count_multiline_keywords(parser.get_test_record(suffix), state)
+                break
 
-        # Pass through unchanged to preserve string content
         return record
+
+    @staticmethod
+    def _count_multiline_keywords(fragment: str, state: FormatterState) -> None:
+        """Count shell keywords around a multiline string without reindenting its contents."""
+        state.tab += len(INDENT_INCREASE_KEYWORDS.findall(fragment))
+        state.tab -= len(INDENT_DECREASE_KEYWORDS.findall(fragment))
 
     def _check_multiline_string_start(self, test_record: str, state: FormatterState) -> bool:
         """Check if a multiline string starts on this line.

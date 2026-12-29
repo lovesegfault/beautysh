@@ -1,5 +1,7 @@
 """Tests for multiline string handling (issues #82, #65, #66)."""
 
+import pytest
+
 from beautysh import BashFormatter
 
 from . import assert_formatting
@@ -35,3 +37,21 @@ def test_then_after_multiline_command_substitution():
     result = BashFormatter().beautify_string(script)
     assert result.error is None
     assert result.output == script.replace("echo failed", "    echo failed")
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        'echo "hello\nworld" # ""; then x\necho done\n',
+        '# @formatter:off\nif echo "hello\nworld"; then\nfail\nfi\n# @formatter:on\necho done\n',
+        'msg="hello\n\\"; then\nend"\necho \'"; fi \'\n',
+        'if true; then echo "hello\nworld"; fi\necho done\n',
+        'for x in a b; do echo "hello\nworld"; done\necho done\n',
+        'if echo "hello\nworld\\\\"; then\n    echo ok\nfi\n',
+        "if echo 'hello\nworld\\'; then\n    echo ok\nfi\n",
+    ],
+)
+def test_multiline_shell_context(script):
+    result = BashFormatter().beautify_string(script)
+    assert result.error is None
+    assert result.output == script
