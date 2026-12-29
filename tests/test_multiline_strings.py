@@ -55,3 +55,23 @@ def test_multiline_shell_context(script):
     result = BashFormatter().beautify_string(script)
     assert result.error is None
     assert result.output == script
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        'echo "a\nb" then\necho ok\n',
+        'if true; then\n    echo "a\ncat << EOF\nb"\n    echo ok\nfi\n',
+        'if x; then\n    echo hi\nfi; echo "a\nb"\n',
+        'if true; then\n    msg="a\n$(printf "x")\nb"\n    : "ok"\nfi\n',
+        'if true; then\n    msg="a\nb"; other="c\nd"\n    : "ok"\nfi\n',
+        'f() {\n    echo "a\nb"; }\n',
+        'echo "a\nb"; f() {\n    echo hi\n}\n',
+        'echo "a\nb"; case x in\n    x) echo ok ;;\nesac\n',
+        'if true; then\n    msg="$(\n  printf "x"\n)"\n    echo done\nfi\n',
+    ],
+)
+def test_multiline_shell_state(script):
+    result = BashFormatter().beautify_string(script)
+    assert result.error is None
+    assert result.output == script
