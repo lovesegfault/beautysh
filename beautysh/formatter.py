@@ -196,7 +196,7 @@ class BashFormatter:
         # NOTE: This check comes AFTER heredoc checks so heredoc content
         # with quotes/apostrophes is handled correctly (issue #265)
         if state.multiline_string_quote_char is not None:
-            return self._handle_multiline_string_content(record, stripped_record, state)
+            return self._handle_multiline_string_content(record, stripped_record, state, line_num)
 
         # Check if a new multiline string starts
         if self._check_multiline_string_start(test_record, state):
@@ -237,7 +237,7 @@ class BashFormatter:
         return formatted
 
     def _handle_multiline_string_content(
-        self, record: str, stripped_record: str, state: FormatterState
+        self, record: str, stripped_record: str, state: FormatterState, line_num: int
     ) -> str:
         """Handle content inside a multiline string.
 
@@ -245,6 +245,7 @@ class BashFormatter:
             record: Original line
             stripped_record: Stripped line
             state: Current formatter state
+            line_num: Current line number
 
         Returns:
             Line to output (preserved without indentation)
@@ -256,6 +257,11 @@ class BashFormatter:
             if quote_count % 2 == 1:  # Odd number = closing quote
                 state.multiline_string_quote_char = None
                 logger.debug("Multiline string closed")
+                # Keep the string content verbatim, but account for shell syntax
+                # after the closing quote, e.g. the '; then' in ')"; then'.
+                suffix = stripped_record.rsplit(quote, 1)[1]
+                if suffix.lstrip().startswith(";"):
+                    self._format_line(suffix, parser.get_test_record(suffix), state, line_num)
 
         # Pass through unchanged to preserve string content
         return record
